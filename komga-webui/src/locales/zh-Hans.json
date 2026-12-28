@@ -144,6 +144,8 @@
       "scale_type": "缩放模式",
       "side_padding": "左右边距",
       "side_padding_none": "无",
+      "tap_zone_invert": "反转点击区域",
+      "tap_zone_layout": "点击翻页区域",
       "webtoon": "Webtoon 模式"
     },
     "shortcuts": {
@@ -168,6 +170,17 @@
       "show_hide_toolbars": "显示/隐藏工具栏",
       "vertical": "垂直模式",
       "webtoon": "Webtoon 模式"
+    },
+    "tap_zone": {
+      "menu": "菜单",
+      "next": "下一页",
+      "prev": "上一页"
+    },
+    "tap_zone_layout": {
+      "disabled": "关闭（点击呼出菜单）",
+      "edge": "四周边缘",
+      "l_shape": "L 型（单手）",
+      "left_right": "左右分栏"
     },
     "tooltip_incognito": "将不保存阅读进度"
   },

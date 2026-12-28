@@ -17,6 +17,7 @@
                 height="100%"
     >
       <!--  Carousel: pages  -->
+      <!-- 只有当前页附近的页面会加载图片，远处已访问过的页面会释放图片，避免 iOS Safari 内存耗尽后刷新标签页 -->
       <v-carousel-item v-for="(spread, i) in spreads"
                        :key="`spread${i}`"
                        :eager="eagerLoad(i)"
@@ -30,7 +31,7 @@
             <img v-for="(page, j) in spread"
                  :alt="`Page ${page.number}`"
                  :key="`spread${i}-${j}`"
-                 :src="page.url"
+                 :src="eagerLoad(i) ? page.url : undefined"
                  :class="imgClass(spread)"
                  class="img-fit-all"
             />
@@ -39,38 +40,16 @@
       </v-carousel-item>
     </v-carousel>
 
-    <!--  clickable zone: left  -->
-    <div v-if="!vertical"
-         @click="turnLeft()"
-         class="left-quarter"
-         style="z-index: 1;"
-    />
-
-    <!--  clickable zone: right  -->
-    <div v-if="!vertical"
-         @click="turnRight()"
-         class="right-quarter"
-         style="z-index: 1;"
-    />
-
-    <!--  clickable zone: top  -->
-    <div v-if="vertical"
-         @click="verticalPrev()"
-         class="top-quarter"
-         style="z-index: 1;"
-    />
-
-    <!--  clickable zone: bottom  -->
-    <div v-if="vertical"
-         @click="verticalNext()"
-         class="bottom-quarter"
-         style="z-index: 1;"
-    />
-
-    <!--  clickable zone: menu  -->
-    <div @click="centerClick()"
-         :class="`${vertical ? 'center-vertical' : 'center-horizontal'}`"
-         style="z-index: 1;"
+    <!-- 点击热区：布局可在设置中切换，从右到左阅读时自动左右镜像 -->
+    <tap-zone-overlay
+      :layout="tapZoneLayout"
+      :rtl="flipDirection"
+      :vertical="vertical"
+      :invert="tapZoneInvert"
+      :preview-key="tapZonePreviewKey"
+      @prev="prev()"
+      @next="next()"
+      @menu="centerClick()"
     />
   </div>
 </template>
@@ -82,9 +61,15 @@ import {PagedReaderLayout, ScaleType} from '@/types/enum-reader'
 import {shortcutsLTR, shortcutsRTL, shortcutsVertical} from '@/functions/shortcuts/paged-reader'
 import {PageDtoWithUrl} from '@/types/komga-books'
 import {buildSpreads} from '@/functions/book-spreads'
+import {TapZoneLayout} from '@/functions/reader/tap-zones'
+import TapZoneOverlay from '@/components/readers/TapZoneOverlay.vue'
+
+// 预加载窗口：当前页前后各 2 个跨页会加载图片，超出范围的图片会被释放
+const LOAD_WINDOW = 2
 
 export default Vue.extend({
   name: 'PagedReader',
+  components: {TapZoneOverlay},
   data: function () {
     return {
       logger: 'PagedReader',
@@ -120,6 +105,18 @@ export default Vue.extend({
     scale: {
       type: String as () => ScaleType,
       required: true,
+    },
+    tapZoneLayout: {
+      type: String as () => TapZoneLayout,
+      required: true,
+    },
+    tapZoneInvert: {
+      type: Boolean,
+      default: false,
+    },
+    tapZonePreviewKey: {
+      type: Number,
+      default: 0,
     },
   },
   watch: {
@@ -218,10 +215,13 @@ export default Vue.extend({
       }
     },
     eagerLoad(spreadIndex: number): boolean {
-      return Math.abs(this.carouselPage - spreadIndex) <= 2
+      return Math.abs(this.carouselPage - spreadIndex) <= LOAD_WINDOW
     },
+    // 把即将翻到的页面提前放到屏幕外渲染，让图片提前解码，翻页时不闪烁
+    // 只对预加载窗口内的页面生效，避免看过的所有页面都一直占用内存
     preRender(spreadIndex: number): boolean {
-      return Math.abs(this.carouselPage - spreadIndex) > (this.animations ? 1 : 0)
+      const distance = Math.abs(this.carouselPage - spreadIndex)
+      return distance > (this.animations ? 1 : 0) && distance <= LOAD_WINDOW
     },
     centerClick() {
       this.$emit('menu')
@@ -241,6 +241,7 @@ export default Vue.extend({
       if (this.vertical) this.next()
     },
     prev() {
+      this.$emit('turn')
       if (this.canPrev) {
         this.carouselPage--
         window.scrollTo(0, 0)
@@ -249,6 +250,7 @@ export default Vue.extend({
       }
     },
     next() {
+      this.$emit('turn')
       if (this.canNext) {
         this.carouselPage++
         window.scrollTo(0, 0)
@@ -277,53 +279,12 @@ export default Vue.extend({
 })
 </script>
 <style scoped>
+/*
+ * 尺寸统一使用 --reader-vw / --reader-vh（定义在 DivinaReader.vue）：
+ * iOS Safari 的 100vh 不随地址栏伸缩变化，会导致图片底部被遮挡；变量已换成 dvh 并扣除了安全区
+ */
 .full-height {
   height: 100%;
-}
-
-.left-quarter {
-  top: 0;
-  left: 0;
-  width: 25%;
-  height: 100%;
-  position: absolute;
-}
-
-.right-quarter {
-  top: 0;
-  right: 0;
-  width: 25%;
-  height: 100%;
-  position: absolute;
-}
-
-.top-quarter {
-  top: 0;
-  height: 25%;
-  width: 100%;
-  position: absolute;
-}
-
-.bottom-quarter {
-  bottom: 0;
-  height: 25%;
-  width: 100%;
-  position: absolute;
-}
-
-.center-horizontal {
-  top: 0;
-  left: 25%;
-  width: 50%;
-  height: 100%;
-  position: absolute;
-}
-
-.center-vertical {
-  top: 25%;
-  height: 50%;
-  width: 100%;
-  position: absolute;
 }
 
 .img-fit-all {
@@ -332,24 +293,24 @@ export default Vue.extend({
 }
 
 .img-fit-width {
-  width: 100vw;
-  min-height: 100vh;
+  width: var(--reader-vw, 100vw);
+  min-height: var(--reader-vh, 100vh);
   align-self: flex-start;
 }
 
 .img-double-fit-width {
-  width: 50vw;
-  min-height: 100vh;
+  width: calc(var(--reader-vw, 100vw) / 2);
+  min-height: var(--reader-vh, 100vh);
   align-self: flex-start;
 }
 
 .img-fit-width-shrink-only {
-  max-width: 100vw;
+  max-width: var(--reader-vw, 100vw);
   align-self: flex-start;
 }
 
 .img-double-fit-width-shrink-only {
-  max-width: 50vw;
+  max-width: calc(var(--reader-vw, 100vw) / 2);
   align-self: flex-start;
 }
 
@@ -359,18 +320,18 @@ export default Vue.extend({
 }
 
 .img-fit-height {
-  min-height: 100vh;
-  height: 100vh;
+  min-height: var(--reader-vh, 100vh);
+  height: var(--reader-vh, 100vh);
 }
 
 .img-fit-screen {
-  width: 100vw;
-  height: 100vh;
+  width: var(--reader-vw, 100vw);
+  height: var(--reader-vh, 100vh);
 }
 
 .img-double-fit-screen {
-  max-width: 50vw;
-  height: 100vh;
+  max-width: calc(var(--reader-vw, 100vw) / 2);
+  height: var(--reader-vh, 100vh);
 }
 
 .pre-render {

@@ -20,6 +20,9 @@ export const persistedModule: Module<any, any> = {
       alwaysFullscreen: false,
       animations: true,
       background: '',
+      // 点击热区布局，空字符串表示未设置，由阅读器按设备尺寸选择默认值
+      tapZoneLayout: '',
+      tapZoneInvert: false,
     },
     epubreader: {},
     browsingPageSize: undefined as unknown as number,
@@ -129,6 +132,12 @@ export const persistedModule: Module<any, any> = {
     },
     setWebreaderBackground(state, val) {
       state.webreader.background = val
+    },
+    setWebreaderTapZoneLayout(state, val) {
+      state.webreader.tapZoneLayout = val
+    },
+    setWebreaderTapZoneInvert(state, val) {
+      state.webreader.tapZoneInvert = val
     },
     setEpubreaderSettings(state, val) {
       state.epubreader = val

@@ -15,22 +15,15 @@
       />
     </div>
 
-    <!--  clickable zone: top  -->
-    <div @click="prev()"
-         class="top-quarter"
-         style="z-index: 1;"
-    />
-
-    <!--  clickable zone: bottom  -->
-    <div @click="next()"
-         class="bottom-quarter"
-         style="z-index: 1;"
-    />
-
-    <!--  clickable zone: menu  -->
-    <div @click="centerClick()"
-         class="center-vertical"
-         style="z-index: 1;"
+    <!-- 点击热区：条漫模式固定按纵向处理，上一页/下一页对应向上/向下滚动一屏 -->
+    <tap-zone-overlay
+      :layout="tapZoneLayout"
+      vertical
+      :invert="tapZoneInvert"
+      :preview-key="tapZonePreviewKey"
+      @prev="prev()"
+      @next="next()"
+      @menu="centerClick()"
     />
   </div>
 </template>
@@ -40,15 +33,27 @@ import Vue from 'vue'
 import {ContinuousScaleType} from '@/types/enum-reader'
 import {PageDtoWithUrl} from '@/types/komga-books'
 import {throttle} from 'lodash'
+import {TapZoneLayout} from '@/functions/reader/tap-zones'
+import {readSafeAreaInsets} from '@/functions/reader/safe-area'
+import TapZoneOverlay from '@/components/readers/TapZoneOverlay.vue'
+
+// 图片加载窗口：当前页之前保留 2 张、之后预加载 3 张，超出范围的图片会被释放
+const LOAD_BEHIND = 2
+const LOAD_AHEAD = 3
+// 点击翻屏时滚动的距离（屏高的比例），留一点重叠方便接着读
+const SCROLL_STEP = 0.85
 
 export default Vue.extend({
   name: 'ContinuousReader',
+  components: {TapZoneOverlay},
   data: () => {
     return {
       offsetTop: 0,
       totalHeight: 1000,
       currentPage: 1,
       seen: [] as boolean[],
+      // 左右安全区（iPhone 横屏时的刘海区域），适应宽度时需要扣除
+      safeAreaX: 0,
     }
   },
   props: {
@@ -76,6 +81,18 @@ export default Vue.extend({
       type: Number,
       required: true,
     },
+    tapZoneLayout: {
+      type: String as () => TapZoneLayout,
+      required: true,
+    },
+    tapZoneInvert: {
+      type: Boolean,
+      default: false,
+    },
+    tapZonePreviewKey: {
+      type: Number,
+      default: 0,
+    },
   },
   watch: {
     pages: {
@@ -98,11 +115,16 @@ export default Vue.extend({
   },
   created() {
     window.addEventListener('keydown', this.keyPressed)
+    window.addEventListener('resize', this.updateSafeArea)
+    window.addEventListener('orientationchange', this.updateSafeArea)
   },
   destroyed() {
     window.removeEventListener('keydown', this.keyPressed)
+    window.removeEventListener('resize', this.updateSafeArea)
+    window.removeEventListener('orientationchange', this.updateSafeArea)
   },
   mounted() {
+    this.updateSafeArea()
     if (this.page != this.currentPage) {
       this.$vuetify.goTo(`#page${this.page}`, {
         duration: 0,
@@ -123,6 +145,10 @@ export default Vue.extend({
     totalSidePadding(): number {
       return this.sidePadding * 2
     },
+    // 可用宽度：窗口宽度扣除左右安全区
+    availableWidth(): number {
+      return this.$vuetify.breakpoint.width - this.safeAreaX
+    },
   },
   methods: {
     keyPressed: throttle(function (this: any, e: KeyboardEvent) {
@@ -142,6 +168,13 @@ export default Vue.extend({
       this.offsetTop = e.target.scrollingElement.scrollTop
       this.totalHeight = e.target.scrollingElement.scrollHeight
     },
+    updateSafeArea() {
+      // 旋转屏幕后安全区需要等布局稳定再读取
+      this.$nextTick(() => {
+        const insets = readSafeAreaInsets()
+        this.safeAreaX = insets.left + insets.right
+      })
+    },
     onIntersect(entries: any) {
       if (entries[0].isIntersecting) {
         const page = parseInt(entries[0].target.id.replace('page', ''))
@@ -150,14 +183,20 @@ export default Vue.extend({
         this.$emit('update:page', page)
       }
     },
+    // 是否加载某一页的图片（page 为从 0 开始的下标）
     shouldLoad(page: number): boolean {
-      return page == 0 || this.seen[page] || Math.abs((this.currentPage - 1) - page) <= 2
+      const offset = page - (this.currentPage - 1)
+      if (page == 0 || (offset >= -LOAD_BEHIND && offset <= LOAD_AHEAD)) return true
+      // 有宽高信息的页面已经用 width/height 属性占好位置，释放图片不会导致滚动跳动；
+      // 没有宽高信息的页面保持原来的行为（看过就一直保留），避免布局塌陷
+      const p = this.pages[page]
+      return this.seen[page] && !(p?.width && p?.height)
     },
     calcHeight(page: PageDtoWithUrl): number | undefined {
       switch (this.scale) {
         case ContinuousScaleType.WIDTH:
           if (page.height && page.width)
-            return page.height / (page.width / (this.$vuetify.breakpoint.width - (this.$vuetify.breakpoint.width * this.totalSidePadding) / 100))
+            return page.height / (page.width / (this.availableWidth - (this.availableWidth * this.totalSidePadding) / 100))
           return undefined
         case ContinuousScaleType.ORIGINAL:
           return page.height || undefined
@@ -168,7 +207,7 @@ export default Vue.extend({
     calcWidth(page: PageDtoWithUrl): number | undefined {
       switch (this.scale) {
         case ContinuousScaleType.WIDTH:
-          return this.$vuetify.breakpoint.width - (this.$vuetify.breakpoint.width * this.totalSidePadding) / 100
+          return this.availableWidth - (this.availableWidth * this.totalSidePadding) / 100
         case ContinuousScaleType.ORIGINAL:
           return page.width || undefined
         default:
@@ -179,16 +218,18 @@ export default Vue.extend({
       this.$emit('menu')
     },
     prev() {
+      this.$emit('turn')
       if (this.canPrev) {
-        const step = this.$vuetify.breakpoint.height * 0.95
+        const step = this.$vuetify.breakpoint.height * SCROLL_STEP
         this.$vuetify.goTo(this.offsetTop - step, this.goToOptions)
       } else {
         this.$emit('jump-previous')
       }
     },
     next() {
+      this.$emit('turn')
       if (this.canNext) {
-        const step = this.$vuetify.breakpoint.height * 0.95
+        const step = this.$vuetify.breakpoint.height * SCROLL_STEP
         this.$vuetify.goTo(this.offsetTop + step, this.goToOptions)
       } else {
         this.$emit('jump-next')
@@ -197,25 +238,3 @@ export default Vue.extend({
   },
 })
 </script>
-<style scoped>
-.top-quarter {
-  top: 0;
-  height: 25vh;
-  width: 100%;
-  position: fixed;
-}
-
-.bottom-quarter {
-  top: 75vh;
-  height: 25vh;
-  width: 100%;
-  position: fixed;
-}
-
-.center-vertical {
-  top: 25vh;
-  height: 50vh;
-  width: 100%;
-  position: fixed;
-}
-</style>

@@ -144,6 +144,8 @@
       "scale_type": "Scale type",
       "side_padding": "Side padding",
       "side_padding_none": "None",
+      "tap_zone_invert": "Invert tap zones",
+      "tap_zone_layout": "Tap zones",
       "webtoon": "Webtoon Reader Options"
     },
     "shortcuts": {
@@ -168,6 +170,17 @@
       "show_hide_toolbars": "Show/hide toolbars",
       "vertical": "Vertical",
       "webtoon": "Webtoon"
+    },
+    "tap_zone": {
+      "menu": "Menu",
+      "next": "Next page",
+      "prev": "Previous page"
+    },
+    "tap_zone_layout": {
+      "disabled": "Disabled (tap shows menu)",
+      "edge": "Edges",
+      "l_shape": "L shape (one-handed)",
+      "left_right": "Left / Right"
     },
     "tooltip_incognito": "Read progress will not be saved"
   },

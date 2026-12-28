@@ -8,7 +8,7 @@
         <v-toolbar
           dense elevation="1"
           v-if="showToolbars"
-          class="settings full-width"
+          class="settings full-width reader-toolbar-top"
           style="position: fixed; top: 0"
         >
           <v-btn
@@ -82,7 +82,7 @@
         <v-toolbar
           dense
           elevation="1"
-          class="settings full-width"
+          class="settings full-width reader-toolbar-bottom"
           style="position: fixed; bottom: 0"
           horizontal
           v-if="showToolbars"
@@ -128,9 +128,13 @@
         :page.sync="page"
         :animations="animations"
         :scale="continuousScale"
-        :sidePadding="sidePadding"
+        :side-padding="sidePadding"
         :page-margin="pageMargin"
+        :tap-zone-layout="tapZoneLayout"
+        :tap-zone-invert="tapZoneInvert"
+        :tap-zone-preview-key="tapZonePreviewKey"
         @menu="toggleToolbars()"
+        @turn="onTurn()"
         @jump-previous="jumpToPrevious()"
         @jump-next="jumpToNext()"
       ></continuous-reader>
@@ -144,7 +148,11 @@
         :scale="scale"
         :animations="animations"
         :swipe="swipe"
+        :tap-zone-layout="tapZoneLayout"
+        :tap-zone-invert="tapZoneInvert"
+        :tap-zone-preview-key="tapZonePreviewKey"
         @menu="toggleToolbars()"
+        @turn="onTurn()"
         @jump-previous="jumpToPrevious()"
         @jump-next="jumpToNext()"
       ></paged-reader>
@@ -190,6 +198,20 @@
 
             <v-list-item>
               <settings-switch v-model="swipe" :label="$t('bookreader.settings.gestures')"/>
+            </v-list-item>
+
+            <v-list-item>
+              <settings-select
+                :items="tapZoneLayouts"
+                v-model="tapZoneLayout"
+                :label="$t('bookreader.settings.tap_zone_layout')"
+              />
+            </v-list-item>
+
+            <v-list-item>
+              <settings-switch v-model="tapZoneInvert"
+                               :label="$t('bookreader.settings.tap_zone_invert')"
+                               :disabled="tapZoneLayout === TapZoneLayout.DISABLED"/>
             </v-list-item>
 
             <v-list-item>
@@ -348,6 +370,8 @@ import jsFileDownloader from 'js-file-downloader'
 import screenfull from 'screenfull'
 import {ItemTypes} from '@/types/items'
 import {getBookReadRouteFromMedia} from '@/functions/book-format'
+import {defaultTapZoneLayout, isTapZoneLayout, TapZoneLayout} from '@/functions/reader/tap-zones'
+import {enableViewportFitCover} from '@/functions/reader/safe-area'
 
 export default Vue.extend({
   name: 'DivinaReader',
@@ -362,7 +386,12 @@ export default Vue.extend({
   data: function () {
     return {
       ItemTypes,
+      TapZoneLayout,
       screenfull,
+      // 离开阅读器时用于恢复 viewport 设置
+      restoreViewport: undefined as (() => void) | undefined,
+      // 每次切换点击热区设置时加 1，用来触发热区预览
+      tapZonePreviewKey: 0,
       fullscreenIcon: 'mdi-fullscreen',
       book: {} as BookDto,
       series: {} as SeriesDto,
@@ -398,6 +427,8 @@ export default Vue.extend({
         pageMargin: 0,
         readingDirection: ReadingDirection.LEFT_TO_RIGHT,
         backgroundColor: 'black',
+        tapZoneLayout: TapZoneLayout.L_SHAPE,
+        tapZoneInvert: false,
       },
       shortcuts: {} as any,
       notification: {
@@ -418,6 +449,10 @@ export default Vue.extend({
         value: x,
       })),
       pageLayouts: Object.values(PagedReaderLayout).map(x => ({
+        text: this.$i18n.t(x),
+        value: x,
+      })),
+      tapZoneLayouts: Object.values(TapZoneLayout).map(x => ({
         text: this.$i18n.t(x),
         value: x,
       })),
@@ -453,6 +488,8 @@ export default Vue.extend({
   },
   async mounted() {
     document.documentElement.classList.add('html-reader')
+    // 阅读器铺满整个屏幕（包括刘海和 Home 指示条区域），工具栏通过安全区内边距避开
+    this.restoreViewport = enableViewportFitCover()
 
     this.$debug('[mounted]', 'route.query:', this.$route.query)
 
@@ -466,11 +503,18 @@ export default Vue.extend({
     this.sidePadding = this.$store.state.persistedState.webreader.continuous.padding
     this.pageMargin = this.$store.state.persistedState.webreader.continuous.margin
     this.backgroundColor = this.$store.state.persistedState.webreader.background
+    // 点击热区：没有保存过设置时按设备尺寸选择默认布局（不写入持久化，也不显示预览）
+    const storedTapZoneLayout = this.$store.state.persistedState.webreader.tapZoneLayout
+    this.settings.tapZoneLayout = isTapZoneLayout(storedTapZoneLayout) ? storedTapZoneLayout : defaultTapZoneLayout()
+    this.settings.tapZoneInvert = !!this.$store.state.persistedState.webreader.tapZoneInvert
 
     this.setup(this.bookId, Number(this.$route.query.page))
   },
   destroyed() {
     document.documentElement.classList.remove('html-reader')
+    this.restoreViewport?.()
+    // 离开阅读器后不再执行尚未触发的 URL 更新，否则会把新页面的路由替换掉
+    this.updateRoute.cancel()
 
     this.$vuetify.rtl = (this.$t('common.locale_rtl') === 'true')
     window.removeEventListener('keydown', this.keyPressed)
@@ -491,8 +535,14 @@ export default Vue.extend({
       // - going to previous/next book, in this case the query.page is not set, so it will default to first page
       // - pressing the back button of the browser and navigating to the previous book, in this case the query.page is set, so we honor it
       this.$debug('[beforeRouteUpdate]', 'to.query:', to.query)
+      // 切换到另一本书时丢弃上一本书尚未执行的 URL 更新
+      this.updateRoute.cancel()
       this.setup(to.params.bookId, Number(to.query.page))
     }
+    next()
+  },
+  beforeRouteLeave(to, from, next) {
+    this.updateRoute.cancel()
     next()
   },
   watch: {
@@ -652,6 +702,28 @@ export default Vue.extend({
         this.$store.commit('setWebreaderSwipe', swipe)
       },
     },
+    tapZoneLayout: {
+      get: function (): TapZoneLayout {
+        return this.settings.tapZoneLayout
+      },
+      set: function (layout: TapZoneLayout): void {
+        if (isTapZoneLayout(layout)) {
+          this.settings.tapZoneLayout = layout
+          this.$store.commit('setWebreaderTapZoneLayout', layout)
+          this.tapZonePreviewKey++
+        }
+      },
+    },
+    tapZoneInvert: {
+      get: function (): boolean {
+        return this.settings.tapZoneInvert
+      },
+      set: function (invert: boolean): void {
+        this.settings.tapZoneInvert = invert
+        this.$store.commit('setWebreaderTapZoneInvert', invert)
+        this.tapZonePreviewKey++
+      },
+    },
     alwaysFullscreen: {
       get: function (): boolean {
         return this.settings.alwaysFullscreen
@@ -799,7 +871,10 @@ export default Vue.extend({
     goToLast() {
       this.goTo(this.pagesCount)
     },
-    updateRoute() {
+    updateRoute: debounce(function (this: any) {
+      // 翻页时只在停下来之后更新一次 URL：
+      // Safari 限制 history.replaceState 的调用频率，快速翻页时超限会抛出 SecurityError
+      if (!this.page) return
       this.$router.replace({
         name: this.$route.name,
         params: {bookId: this.$route.params.bookId},
@@ -809,8 +884,8 @@ export default Vue.extend({
           contextId: this.context.id,
           incognito: this.incognito.toString(),
         },
-      } as Location)
-    },
+      } as Location).catch(() => undefined)
+    }, 300),
     closeBook() {
       this.$router.push(
         {
@@ -865,6 +940,10 @@ export default Vue.extend({
     },
     toggleToolbars() {
       this.showToolbars = !this.showToolbars
+    },
+    // 点击或按键翻页时自动收起工具栏，保持沉浸阅读
+    onTurn() {
+      if (this.showToolbars) this.showToolbars = false
     },
     toggleExplorer() {
       this.showExplorer = !this.showExplorer
@@ -947,6 +1026,21 @@ export default Vue.extend({
 }
 </style>
 <style>
+/* 阅读器专用尺寸变量：只在阅读器页面（html.html-reader）生效 */
+.html-reader {
+  /* 可用宽度：扣除 iPhone 横屏时左右两侧的刘海安全区 */
+  --reader-vw: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  /* 可用高度：不支持 dvh 的旧浏览器回退到 vh */
+  --reader-vh: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
+@supports (height: 100dvh) {
+  /* iOS Safari 的 100vh 是地址栏收起后的最大高度，地址栏展开时会遮住底部；dvh 会跟随地址栏变化 */
+  .html-reader {
+    --reader-vh: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+}
+
 .html-reader::-webkit-scrollbar {
   display: none;
 }
@@ -954,5 +1048,31 @@ export default Vue.extend({
 .html-reader {
   scrollbar-width: none;
   overscroll-behavior: none;
+  /* 禁止长按弹出系统菜单、禁止选中文字和点击高亮，避免打断翻页 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  /* 保留滚动和双指缩放，但禁用双击缩放，点击翻页不再有延迟 */
+  touch-action: manipulation;
+}
+
+.html-reader img {
+  -webkit-user-drag: none;
+}
+
+/* 工具栏避开刘海、灵动岛和 Home 指示条；Vuetify 的工具栏自带固定高度，需要改成自动高度才能加内边距 */
+.html-reader .reader-toolbar-top {
+  height: auto !important;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.html-reader .reader-toolbar-bottom {
+  height: auto !important;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 </style>
