@@ -144,6 +144,7 @@
       "scale_type": "Scale type",
       "side_padding": "Side padding",
       "side_padding_none": "None",
+      "show_diagnostics": "Show diagnostics",
       "tap_zone_invert": "Invert tap zones",
       "tap_zone_layout": "Tap zones",
       "webtoon": "Webtoon Reader Options"
@@ -182,7 +183,9 @@
       "l_shape": "L shape (one-handed)",
       "left_right": "Left / Right"
     },
-    "tooltip_incognito": "Read progress will not be saved"
+    "tooltip_incognito": "Read progress will not be saved",
+    "back": "Back",
+    "exit": "Exit"
   },
   "browse_book": {
     "comment": "COMMENT",

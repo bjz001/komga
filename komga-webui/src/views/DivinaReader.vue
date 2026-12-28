@@ -1,21 +1,26 @@
 <template>
-  <v-container class="ma-0 pa-0 full-height" fluid v-if="pages.length > 0"
+  <v-container class="ma-0 pa-0 full-height reader-root" fluid v-if="pages.length > 0"
                :style="`width: 100%; background-color: ${backgroundColor}`"
   >
     <div>
       <v-slide-y-transition>
         <!-- Top Toolbar-->
         <v-toolbar
-          dense elevation="1"
+          elevation="1"
           v-if="showToolbars"
           class="settings full-width reader-toolbar-top"
           style="position: fixed; top: 0"
         >
+          <!-- 返回按钮：带文字、点击区域不小于 44pt（主屏幕模式下没有浏览器返回键，这是主要出口之一） -->
           <v-btn
-            icon
+            text
+            min-width="44"
+            height="44"
+            class="px-2"
             @click="closeBook"
           >
-            <v-icon>mdi-arrow-left</v-icon>
+            <v-icon left>mdi-arrow-left</v-icon>
+            {{ $t('bookreader.back') }}
           </v-btn>
           <v-toolbar-title> {{ bookTitle }}</v-toolbar-title>
           <v-spacer></v-spacer>
@@ -27,14 +32,17 @@
             <span>{{ $t('bookreader.tooltip_incognito') }}</span>
           </v-tooltip>
 
+          <!-- iPhone 和主屏幕模式不支持网页全屏，直接隐藏，不再显示点不了的灰色按钮 -->
           <v-btn
+            v-if="screenfull.isEnabled"
             icon
-            :disabled="!screenfull.isEnabled"
             @click="screenfull.isFullscreen ? screenfull.exit() : enterFullscreen()">
             <v-icon>{{ fullscreenIcon }}</v-icon>
           </v-btn>
 
+          <!-- 快捷键帮助对触屏设备没有意义，隐藏后把位置留给标题 -->
           <v-btn
+            v-if="!touchDevice"
             icon
             @click="showHelp = !showHelp">
             <v-icon>mdi-help-circle</v-icon>
@@ -80,13 +88,24 @@
       <v-slide-y-reverse-transition>
         <!-- Bottom Toolbar-->
         <v-toolbar
-          dense
           elevation="1"
           class="settings full-width reader-toolbar-bottom"
           style="position: fixed; bottom: 0"
           horizontal
           v-if="showToolbars"
         >
+          <!-- 退出阅读：放在底部左侧，单手拇指就能点到 -->
+          <v-btn
+            text
+            min-width="44"
+            height="44"
+            class="px-2 mr-2"
+            @click="closeBook"
+          >
+            <v-icon left>mdi-exit-to-app</v-icon>
+            {{ $t('bookreader.exit') }}
+          </v-btn>
+
           <v-row justify="center">
             <!--  Menu: page slider  -->
             <v-col class="px-0">
@@ -214,9 +233,12 @@
                                :disabled="tapZoneLayout === TapZoneLayout.DISABLED"/>
             </v-list-item>
 
+            <v-list-item v-if="screenfull.isEnabled">
+              <settings-switch v-model="alwaysFullscreen" :label="$t('bookreader.settings.always_fullscreen')"/>
+            </v-list-item>
+
             <v-list-item>
-              <settings-switch v-model="alwaysFullscreen" :label="$t('bookreader.settings.always_fullscreen')"
-                               :disabled="!screenfull.isEnabled"/>
+              <settings-switch v-model="diagnostics" :label="$t('bookreader.settings.show_diagnostics')"/>
             </v-list-item>
 
             <v-subheader class="font-weight-black text-h6">{{ $t('bookreader.settings.display') }}</v-subheader>
@@ -334,6 +356,9 @@
       v-model="showHelp"
       :shortcuts="shortcutsHelp"
     />
+
+    <!-- 临时诊断面板：在设置中打开，用于在真机上确认问题原因 -->
+    <reader-diagnostics v-if="diagnostics"/>
   </v-container>
 </template>
 
@@ -372,10 +397,13 @@ import {ItemTypes} from '@/types/items'
 import {getBookReadRouteFromMedia} from '@/functions/book-format'
 import {defaultTapZoneLayout, isTapZoneLayout, TapZoneLayout} from '@/functions/reader/tap-zones'
 import {enableViewportFitCover} from '@/functions/reader/safe-area'
+import {isStandalone, isTouchDevice, lockDocumentScroll} from '@/functions/reader/scroll-lock'
+import ReaderDiagnostics from '@/components/readers/ReaderDiagnostics.vue'
 
 export default Vue.extend({
   name: 'DivinaReader',
   components: {
+    ReaderDiagnostics,
     ContinuousReader,
     PagedReader,
     SettingsSwitch,
@@ -390,6 +418,10 @@ export default Vue.extend({
       screenfull,
       // 离开阅读器时用于恢复 viewport 设置
       restoreViewport: undefined as (() => void) | undefined,
+      // 分页模式下锁住整个网页，离开或切换到条漫模式时解锁
+      unlockDocument: undefined as (() => void) | undefined,
+      touchDevice: isTouchDevice(),
+      diagnostics: false,
       // 每次切换点击热区设置时加 1，用来触发热区预览
       tapZonePreviewKey: 0,
       fullscreenIcon: 'mdi-fullscreen',
@@ -489,7 +521,9 @@ export default Vue.extend({
   async mounted() {
     document.documentElement.classList.add('html-reader')
     // 阅读器铺满整个屏幕（包括刘海和 Home 指示条区域），工具栏通过安全区内边距避开
-    this.restoreViewport = enableViewportFitCover()
+    // 主屏幕模式下不开启：这个模式下没有收益，反而会让顶部工具栏的位置和状态栏的点击区域不确定
+    if (!isStandalone()) this.restoreViewport = enableViewportFitCover()
+    this.diagnostics = !!this.$store.state.persistedState.webreader.diagnostics
 
     this.$debug('[mounted]', 'route.query:', this.$route.query)
 
@@ -513,6 +547,7 @@ export default Vue.extend({
   destroyed() {
     document.documentElement.classList.remove('html-reader')
     this.restoreViewport?.()
+    this.unlockDocument?.()
     // 离开阅读器后不再执行尚未触发的 URL 更新，否则会把新页面的路由替换掉
     this.updateRoute.cancel()
 
@@ -546,6 +581,21 @@ export default Vue.extend({
     next()
   },
   watch: {
+    // 分页模式锁住整个网页；条漫模式需要网页滚动，解除锁定
+    continuousReader: {
+      handler(continuous: boolean) {
+        if (continuous) {
+          this.unlockDocument?.()
+          this.unlockDocument = undefined
+        } else if (!this.unlockDocument) {
+          this.unlockDocument = lockDocumentScroll()
+        }
+      },
+      immediate: true,
+    },
+    diagnostics(val: boolean) {
+      this.$store.commit('setWebreaderDiagnostics', val)
+    },
     page: {
       handler(val, old) {
         if (val) {
@@ -887,12 +937,15 @@ export default Vue.extend({
       } as Location).catch(() => undefined)
     }, 300),
     closeBook() {
-      this.$router.push(
-        {
-          name: this.book.oneshot ? 'browse-oneshot' : 'browse-book',
-          params: {bookId: this.bookId.toString(), seriesId: this.book.seriesId},
-          query: {context: this.context.origin, contextId: this.context.id},
-        })
+      const location = {
+        name: this.book.oneshot ? 'browse-oneshot' : 'browse-book',
+        params: {bookId: this.bookId.toString(), seriesId: this.book.seriesId},
+        query: {context: this.context.origin, contextId: this.context.id},
+      } as Location
+      this.$router.push(location).catch(() => {
+        // 路由跳转失败时直接修改地址兑底，保证一定能退出阅读器
+        window.location.assign(this.$router.resolve(location).href)
+      })
     },
     changeReadingDir(dir: ReadingDirection) {
       this.readingDirection = dir
@@ -1013,6 +1066,12 @@ export default Vue.extend({
 })
 </script>
 <style scoped>
+/* 至少铺满一屏，保证背景色覆盖整个屏幕（分页舞台是固定定位，不会撑开容器） */
+.reader-root {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
 .settings {
   z-index: 2;
 }
@@ -1059,6 +1118,21 @@ export default Vue.extend({
 
 .html-reader img {
   -webkit-user-drag: none;
+}
+
+/* 分页模式锁住整个网页：网页本身不能滚动，也不会回弹，滚动只发生在阅读舞台内部 */
+html.html-reader-locked,
+html.html-reader-locked body {
+  height: 100%;
+  overflow: hidden;
+}
+
+html.html-reader-locked body {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
 }
 
 /* 工具栏避开刘海、灵动岛和 Home 指示条；Vuetify 的工具栏自带固定高度，需要改成自动高度才能加内边距 */

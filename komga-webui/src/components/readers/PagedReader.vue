@@ -1,5 +1,8 @@
 <template>
+  <!-- 阅读舞台：固定铺满屏幕，只有图片比屏幕大的缩放模式才允许在舞台内部滚动 -->
   <div
+    class="reader-stage"
+    :class="scrollable ? 'reader-stage--scroll' : 'reader-stage--fixed'"
     v-touch="{
                left: () => {if(swipe) {turnRight()}},
                right: () => {if(swipe) {turnLeft()}},
@@ -14,7 +17,7 @@
                 :vertical="vertical"
                 hide-delimiters
                 touchless
-                height="100%"
+                :height="scrollable ? 'auto' : '100%'"
     >
       <!--  Carousel: pages  -->
       <!-- 只有当前页附近的页面会加载图片，远处已访问过的页面会释放图片，避免 iOS Safari 内存耗尽后刷新标签页 -->
@@ -63,6 +66,7 @@ import {PageDtoWithUrl} from '@/types/komga-books'
 import {buildSpreads} from '@/functions/book-spreads'
 import {TapZoneLayout} from '@/functions/reader/tap-zones'
 import TapZoneOverlay from '@/components/readers/TapZoneOverlay.vue'
+import {attachOverscrollGuard} from '@/functions/reader/scroll-lock'
 
 // 预加载窗口：当前页前后各 2 个跨页会加载图片，超出范围的图片会被释放
 const LOAD_WINDOW = 2
@@ -75,6 +79,7 @@ export default Vue.extend({
       logger: 'PagedReader',
       carouselPage: 0,
       spreads: [] as PageDtoWithUrl[][],
+      detachOverscrollGuard: undefined as (() => void) | undefined,
     }
   },
   props: {
@@ -154,6 +159,13 @@ export default Vue.extend({
   created() {
     window.addEventListener('keydown', this.keyPressed)
   },
+  mounted() {
+    // 拦截会造成回弹或拖动画面的单指拖动
+    this.detachOverscrollGuard = attachOverscrollGuard(this.$el as HTMLElement, () => this.$el)
+  },
+  beforeDestroy() {
+    this.detachOverscrollGuard?.()
+  },
   destroyed() {
     window.removeEventListener('keydown', this.keyPressed)
   },
@@ -193,6 +205,10 @@ export default Vue.extend({
     },
     isDoublePages(): boolean {
       return this.pageLayout === PagedReaderLayout.DOUBLE_PAGES || this.pageLayout === PagedReaderLayout.DOUBLE_NO_COVER
+    },
+    // 这些缩放模式下图片可能比屏幕大，需要允许在舞台内滚动
+    scrollable(): boolean {
+      return [ScaleType.WIDTH, ScaleType.WIDTH_SHRINK_ONLY, ScaleType.ORIGINAL].includes(this.scale)
     },
   },
   methods: {
@@ -244,7 +260,7 @@ export default Vue.extend({
       this.$emit('turn')
       if (this.canPrev) {
         this.carouselPage--
-        window.scrollTo(0, 0)
+        this.scrollToTop()
       } else {
         this.$emit('jump-previous')
       }
@@ -253,10 +269,16 @@ export default Vue.extend({
       this.$emit('turn')
       if (this.canNext) {
         this.carouselPage++
-        window.scrollTo(0, 0)
+        this.scrollToTop()
       } else {
         this.$emit('jump-next')
       }
+    },
+    // 翻页后回到新页面的顶部（滚动发生在舞台内部，而不是整个网页）
+    scrollToTop() {
+      const stage = this.$el as HTMLElement
+      stage.scrollTop = 0
+      stage.scrollLeft = 0
     },
     toSpreadIndex(i: number): number {
       this.$debug('[toSpreadIndex]', `i:${i}`, `isDoublePages:${this.isDoublePages}`)
@@ -285,6 +307,31 @@ export default Vue.extend({
  */
 .full-height {
   height: 100%;
+}
+
+.reader-stage {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* 适应屏幕 / 适应高度：画面完全固定，不能上下拖动 */
+.reader-stage--fixed {
+  overflow: hidden;
+}
+
+/* 适应宽度 / 原始大小：只在舞台内滚动，滚到头不回弹 */
+.reader-stage--scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.reader-stage--scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .img-fit-all {

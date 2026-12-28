@@ -144,6 +144,7 @@
       "scale_type": "缩放模式",
       "side_padding": "左右边距",
       "side_padding_none": "无",
+      "show_diagnostics": "显示诊断信息",
       "tap_zone_invert": "反转点击区域",
       "tap_zone_layout": "点击翻页区域",
       "webtoon": "Webtoon 模式"
@@ -182,7 +183,9 @@
       "l_shape": "L 型（单手）",
       "left_right": "左右分栏"
     },
-    "tooltip_incognito": "将不保存阅读进度"
+    "tooltip_incognito": "将不保存阅读进度",
+    "back": "返回",
+    "exit": "退出"
   },
   "browse_book": {
     "comment": "注释",

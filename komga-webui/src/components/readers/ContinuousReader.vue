@@ -35,6 +35,7 @@ import {PageDtoWithUrl} from '@/types/komga-books'
 import {throttle} from 'lodash'
 import {TapZoneLayout} from '@/functions/reader/tap-zones'
 import {readSafeAreaInsets} from '@/functions/reader/safe-area'
+import {attachOverscrollGuard} from '@/functions/reader/scroll-lock'
 import TapZoneOverlay from '@/components/readers/TapZoneOverlay.vue'
 
 // 图片加载窗口：当前页之前保留 2 张、之后预加载 3 张，超出范围的图片会被释放
@@ -54,6 +55,7 @@ export default Vue.extend({
       seen: [] as boolean[],
       // 左右安全区（iPhone 横屏时的刘海区域），适应宽度时需要扣除
       safeAreaX: 0,
+      detachOverscrollGuard: undefined as (() => void) | undefined,
     }
   },
   props: {
@@ -119,12 +121,15 @@ export default Vue.extend({
     window.addEventListener('orientationchange', this.updateSafeArea)
   },
   destroyed() {
+    this.detachOverscrollGuard?.()
     window.removeEventListener('keydown', this.keyPressed)
     window.removeEventListener('resize', this.updateSafeArea)
     window.removeEventListener('orientationchange', this.updateSafeArea)
   },
   mounted() {
     this.updateSafeArea()
+    // 条漫需要整个网页滚动，这里只拦截顶部和底部的回弹拖动
+    this.detachOverscrollGuard = attachOverscrollGuard(this.$el as HTMLElement, () => document.scrollingElement)
     if (this.page != this.currentPage) {
       this.$vuetify.goTo(`#page${this.page}`, {
         duration: 0,

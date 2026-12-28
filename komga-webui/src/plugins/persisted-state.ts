@@ -23,6 +23,8 @@ export const persistedModule: Module<any, any> = {
       // 点击热区布局，空字符串表示未设置，由阅读器按设备尺寸选择默认值
       tapZoneLayout: '',
       tapZoneInvert: false,
+      // 是否显示阅读器临时诊断面板
+      diagnostics: false,
     },
     epubreader: {},
     browsingPageSize: undefined as unknown as number,
@@ -138,6 +140,9 @@ export const persistedModule: Module<any, any> = {
     },
     setWebreaderTapZoneInvert(state, val) {
       state.webreader.tapZoneInvert = val
+    },
+    setWebreaderDiagnostics(state, val) {
+      state.webreader.diagnostics = val
     },
     setEpubreaderSettings(state, val) {
       state.epubreader = val
